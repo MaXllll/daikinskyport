@@ -18,6 +18,10 @@ from .const import (
 )
 from .device_types import is_deneb_payload
 
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 logger = logging.getLogger('daikinskyport')
 
 NEXT_SCHEDULE = 1
@@ -243,6 +247,62 @@ class DaikinSkyport(object):
             return False
         return self.update_status.get(device_id, True)
 
+    def _deneb_heads(self):
+        return [t for t in self.thermostats if is_deneb_payload(t)]
+
+    def deneb_outdoor_unit_state(self):
+        ''' Shared outdoor unit, read through every head's adapter.
+
+        Each adapter reports its own copy of the odu* fields, and they do not
+        agree: oduCompOnOff is true only on the adapter of a head that is
+        running, while the others keep a stale frequency. So the compressor
+        runs when ANY head says so, its frequency is taken from a head that
+        says so (0 otherwise), and the cumulative energy is the highest copy
+        (the freshest counter). Verified live 2026-12-03. '''
+        heads = self._deneb_heads()
+        running = [t for t in heads if t.get("oduCompOnOff") is True]
+        energies = [t["oduIntPowerConsumption"] for t in heads
+                    if isinstance(t.get("oduIntPowerConsumption"), (int, float))]
+        return {
+            "compressor_on": bool(running),
+            "compressor_frequency": running[0].get("oduCompCurrentFrequency", 0) if running else 0,
+            "defrost": any(t.get("oduDefrost") is True for t in heads),
+            "energy": max(energies) if energies else None,
+        }
+
+    def _deneb_outdoor_unit_sensors(self, name):
+        thermostat = self._deneb_heads()[0]
+        odu = self.deneb_outdoor_unit_state()
+        sensors = [{"name": f"{name} Outdoor compressor", "value": odu["compressor_frequency"], "type": "frequency"}]
+        if odu["energy"] is not None:
+            sensors.append({"name": f"{name} Outdoor", "value": odu["energy"], "type": "energy"})
+        if _is_number(thermostat.get("oduConsumedCurrent")):
+            sensors.append({"name": f"{name} Outdoor", "value": thermostat["oduConsumedCurrent"], "type": "current"})
+        if _is_number(thermostat.get("oduCompDischargeTemp")):
+            sensors.append({"name": f"{name} Outdoor discharge", "value": thermostat["oduCompDischargeTemp"], "type": "temperature"})
+        if _is_number(thermostat.get("oduHeatExchangerIntPipeTemp")):
+            sensors.append({"name": f"{name} Outdoor coil", "value": thermostat["oduHeatExchangerIntPipeTemp"], "type": "temperature"})
+        if _is_number(thermostat.get("oduFanMotorCurrentSpeed")):
+            sensors.append({"name": f"{name} Outdoor fan", "value": thermostat["oduFanMotorCurrentSpeed"], "type": "rpm"})
+        return sensors
+
+    def get_binary_sensors(self, index):
+        ''' On/off states of a DENEB head, and of the shared outdoor unit
+        (emitted once, with the first head). Empty for other devices. '''
+        thermostat = self.thermostats[index]
+        if not is_deneb_payload(thermostat):
+            return []
+        name = thermostat.get("adptDeviceName") or thermostat["name"]
+        sensors = []
+        if "iduThermoState" in thermostat:
+            sensors.append({"name": f"{name} Conditioning", "value": thermostat["iduThermoState"] is True, "type": "running"})
+        heads = self._deneb_heads()
+        if heads and heads[0] is thermostat:
+            odu = self.deneb_outdoor_unit_state()
+            sensors.append({"name": f"{name} Outdoor compressor", "value": odu["compressor_on"], "type": "running"})
+            sensors.append({"name": f"{name} Outdoor defrost", "value": odu["defrost"], "type": "defrost"})
+        return sensors
+
     def get_sensors(self, index):
         ''' Return sensors based on index '''
         sensors = list()
@@ -262,11 +322,20 @@ class DaikinSkyport(object):
                 (i for i, t in enumerate(self.thermostats) if is_deneb_payload(t)),
                 None,
             )
+            # Indoor-unit telemetry (per head): fan speed, coil temperature
+            # (how much heat the head is actually delivering) and error code.
+            if _is_number(thermostat.get("iduFanMotorCurrentRotationSpeed")):
+                sensors.append({"name": f"{name} Indoor fan", "value": thermostat["iduFanMotorCurrentRotationSpeed"], "type": "rpm"})
+            if _is_number(thermostat.get("iduHeatExchangerIntermediateTemp")):
+                sensors.append({"name": f"{name} Indoor coil", "value": thermostat["iduHeatExchangerIntermediateTemp"], "type": "temperature"})
+            if "iduErrorCode" in thermostat:
+                sensors.append({"name": f"{name} Indoor", "value": thermostat["iduErrorCode"], "type": "error_code"})
             if index == first_deneb:
                 if "oduOutdoorTemp" in thermostat:
                     sensors.append({"name": f"{name} Outdoor", "value": thermostat["oduOutdoorTemp"], "type": "temperature"})
                 if "oduConsumedPower" in thermostat:
                     sensors.append({"name": f"{name} Outdoor", "value": thermostat["oduConsumedPower"], "type": "power"})
+                sensors.extend(self._deneb_outdoor_unit_sensors(name))
             return sensors
 
         # Fields below are conditional: ductless (Aurora mini-split) payloads

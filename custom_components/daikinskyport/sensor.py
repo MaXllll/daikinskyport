@@ -6,7 +6,11 @@ from homeassistant.const import (
     CONCENTRATION_PARTS_PER_BILLION,
     CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
     UnitOfPower,
-    UnitOfVolumeFlowRate
+    UnitOfVolumeFlowRate,
+    UnitOfEnergy,
+    UnitOfElectricCurrent,
+    UnitOfFrequency,
+    REVOLUTIONS_PER_MINUTE,
 )
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -121,6 +125,36 @@ SENSOR_TYPES = {
         "state_class": SensorStateClass.MEASUREMENT,
         "icon": "mdi:air-filter",
     },
+    "rpm": {
+        "device_class": "speed",
+        "native_unit_of_measurement": REVOLUTIONS_PER_MINUTE,
+        "state_class": SensorStateClass.MEASUREMENT,
+        "icon": "mdi:fan",
+    },
+    "frequency": {
+        "device_class": SensorDeviceClass.FREQUENCY,
+        "native_unit_of_measurement": UnitOfFrequency.HERTZ,
+        "state_class": SensorStateClass.MEASUREMENT,
+        "icon": "mdi:sine-wave",
+    },
+    "energy": {
+        "device_class": SensorDeviceClass.ENERGY,
+        "native_unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+        "state_class": SensorStateClass.TOTAL_INCREASING,
+        "icon": "mdi:lightning-bolt",
+    },
+    "current": {
+        "device_class": SensorDeviceClass.CURRENT,
+        "native_unit_of_measurement": UnitOfElectricCurrent.AMPERE,
+        "state_class": SensorStateClass.MEASUREMENT,
+        "icon": "mdi:current-ac",
+    },
+    "error_code": {
+        "device_class": "error",
+        "native_unit_of_measurement": None,
+        "state_class": None,
+        "icon": "mdi:alert-circle",
+    },
     "fault_code": {
         "device_class": DEVICE_CLASS_FAULT_CODE,
         "native_unit_of_measurement": None,
@@ -143,7 +177,8 @@ async def async_setup_entry(
             if sensor["type"] not in ("temperature", "humidity", "score",
                                       "ozone", "particle", "VOC", "demand",
                                       "power", "frequency_percent","actual_status",
-                                      "airflow", "fault_code") or sensor["value"] == 127.5 or sensor["value"] == 65535:
+                                      "airflow", "fault_code", "rpm", "frequency",
+                                      "energy", "current", "error_code") or sensor["value"] == 127.5 or sensor["value"] == 65535:
                 continue
             async_add_entities([DaikinSkyportSensor(coordinator, sensor["name"], sensor["type"], index)], True)
 
